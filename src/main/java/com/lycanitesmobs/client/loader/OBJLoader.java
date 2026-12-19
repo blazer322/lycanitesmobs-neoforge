@@ -94,6 +94,18 @@ public class OBJLoader {
                     } else if (parts[0].equals(POSITION)) {
                         positions.add(new Vector3o(Float.parseFloat(parts[1]), Float.parseFloat(parts[2]), Float.parseFloat(parts[3])));
                     } else if (parts[0].equals(FACE)) {
+                        boolean faceHasUV = true;
+                        boolean allUVZero = true;
+                        for (int v = 1; v < parts.length; v++) {
+                            String[] vals = parts[v].split("/");
+                            if (vals.length < 2 || vals[1].equals("")) { faceHasUV = false; break; }
+                            int texIndex = Integer.parseInt(vals[1]) - 1;
+                            if (texIndex < 0 || texIndex >= texCoords.size()
+                                    || texCoords.get(texIndex).x != 0.0F || texCoords.get(texIndex).y != 0.0F) {
+                                allUVZero = false;
+                            }
+                        }
+                        if (!faceHasUV || allUVZero) continue;
                         for (int i = 0; i < parts.length - 3; i++) {
                             indices.add(parseOBJIndex(parts[1], posOffset, texOffset, normOffset));
                             indices.add(parseOBJIndex(parts[2 + i], posOffset, texOffset, normOffset));

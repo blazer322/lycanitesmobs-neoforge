@@ -1,0 +1,151 @@
+diff --git a/src/main/java/com/lycanitesmobs/client/compatibility/OculusCompat.java b/src/main/java/com/lycanitesmobs/client/compatibility/OculusCompat.java
+index 692f6d2..a3d53ca 100644
+--- a/src/main/java/com/lycanitesmobs/client/compatibility/OculusCompat.java
++++ b/src/main/java/com/lycanitesmobs/client/compatibility/OculusCompat.java
+@@ -21,7 +21,7 @@ public class OculusCompat {
+ 
+     /** Call once during mod setup (FMLCommonSetupEvent). */
+     public static void init() {
+-        oculusLoaded = ModList.get().isLoaded("oculus");
++        oculusLoaded = ModList.get().isLoaded("oculus") || ModList.get().isLoaded("iris");
+         if (oculusLoaded) {
+             LMHelperClass.logInfoMessage("Oculus detected - Iris shader compatibility enabled.");
+         }
+diff --git a/src/main/java/com/lycanitesmobs/client/loader/OBJLoader.java b/src/main/java/com/lycanitesmobs/client/loader/OBJLoader.java
+index 459b062..efa2d7d 100644
+--- a/src/main/java/com/lycanitesmobs/client/loader/OBJLoader.java
++++ b/src/main/java/com/lycanitesmobs/client/loader/OBJLoader.java
+@@ -94,6 +94,18 @@ public class OBJLoader {
+                     } else if (parts[0].equals(POSITION)) {
+                         positions.add(new Vector3o(Float.parseFloat(parts[1]), Float.parseFloat(parts[2]), Float.parseFloat(parts[3])));
+                     } else if (parts[0].equals(FACE)) {
++                        boolean faceHasUV = true;
++                        boolean allUVZero = true;
++                        for (int v = 1; v < parts.length; v++) {
++                            String[] vals = parts[v].split("/");
++                            if (vals.length < 2 || vals[1].equals("")) { faceHasUV = false; break; }
++                            int texIndex = Integer.parseInt(vals[1]) - 1;
++                            if (texIndex < 0 || texIndex >= texCoords.size()
++                                    || texCoords.get(texIndex).x != 0.0F || texCoords.get(texIndex).y != 0.0F) {
++                                allUVZero = false;
++                            }
++                        }
++                        if (!faceHasUV || allUVZero) continue;
+                         for (int i = 0; i < parts.length - 3; i++) {
+                             indices.add(parseOBJIndex(parts[1], posOffset, texOffset, normOffset));
+                             indices.add(parseOBJIndex(parts[2 + i], posOffset, texOffset, normOffset));
+diff --git a/src/main/java/com/lycanitesmobs/client/obj/model/VBOObjModel.java b/src/main/java/com/lycanitesmobs/client/obj/model/VBOObjModel.java
+index 0d6e6f4..0163649 100644
+--- a/src/main/java/com/lycanitesmobs/client/obj/model/VBOObjModel.java
++++ b/src/main/java/com/lycanitesmobs/client/obj/model/VBOObjModel.java
+@@ -96,6 +96,7 @@ public class VBOObjModel extends ObjModel {
+             }
+ 
+             int[] indices = objPart.mesh.indices;
++            if (indices == null || indices.length == 0) return;
+             Vertex[] vertices = objPart.mesh.vertices;
+             Vector3o[] normals = objPart.mesh.normals;
+             float texOX = textureOffset.x * 0.01f;
+@@ -132,7 +133,7 @@ public class VBOObjModel extends ObjModel {
+             if (shader != null) {
+                 var overlay = shader.getUniform("OverlayUv");
+                 if (overlay != null) {
+-                    overlay.set(0.0F, 10.0F - fade);
++                    try { overlay.set(0.0F, 10.0F - fade); } catch (NullPointerException ignored) {}
+                 }
+                 RenderSystem.setShaderColor(color.x(), color.y(), color.z(), color.w());
+                 irisTempVbo.drawWithShader(IRIS_MV_SCRATCH, RenderSystem.getProjectionMatrix(), shader);
+@@ -178,12 +179,22 @@ public class VBOObjModel extends ObjModel {
+ 
+             if (renderType == CustomRenderStates.OBJ_CUTOUT) {
+                 cmd.setAlphaCutoff(0.1F);
++            } else {
++                cmd.setAlphaCutoff(0.01F);
+             }
+ 
+             // Defer only cutout/opaque-ish creature draws. Translucent/additive/subtractive
+             // layers rely on submission order for stable self-overlap, which mobs like
+             // Nymph expose immediately through their paper-thin wing and hair planes.
+-            boolean shouldDefer = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT;
++            // Never defer GUI/HUD previews (ToroHealth mini-model, JEI, inventory):
++            // deferred batches flush at the world AFTER_ENTITIES stage, which a
++            // HUD preview never reaches in the same pass, so the preview would
++            // be drawn late into the world. GUI rendering uses an orthographic
++            // projection (m33 == 1); world/shadow rendering is perspective
++            // (m33 == 0). Non-deferred draws flush in CreatureRenderer while
++            // the preview pose is still active.
++            boolean shouldDefer = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT
++                    && Math.abs(RenderSystem.getProjectionMatrix().m33()) < 0.5F;
+ 
+             if (shouldDefer) {
+                 VBOBatcher.getInstance().queueDeferred(renderType, cmd);
+@@ -200,7 +211,8 @@ public class VBOObjModel extends ObjModel {
+                     matrix4f,
+                     tex
+             );
+-            boolean shouldDeferOutline = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT;
++            boolean shouldDeferOutline = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT
++                    && Math.abs(RenderSystem.getProjectionMatrix().m33()) < 0.5F;
+             if (shouldDeferOutline) {
+                 VBOBatcher.getInstance().queueDeferred(CustomRenderStates.OBJ_OUTLINE_RENDER_TYPE, outlineCmd);
+             } else {
+diff --git a/src/main/java/com/lycanitesmobs/client/renderer/entity/creature/CreatureRenderer.java b/src/main/java/com/lycanitesmobs/client/renderer/entity/creature/CreatureRenderer.java
+index 1f25e7f..727c1b5 100644
+--- a/src/main/java/com/lycanitesmobs/client/renderer/entity/creature/CreatureRenderer.java
++++ b/src/main/java/com/lycanitesmobs/client/renderer/entity/creature/CreatureRenderer.java
+@@ -308,9 +308,6 @@ public class CreatureRenderer<T extends BaseCreatureEntity> extends MobRenderer<
+      */
+     @Override
+     protected float getBob(BaseCreatureEntity creatureEntity, float particalTicks) {
+-        if (!Minecraft.getInstance().isPaused()) {
+-            creatureEntity.advanceRenderTick(Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true));
+-        }
+-        return creatureEntity.getRenderTick();
++        return creatureEntity.tickCount + Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true);
+     }
+ }
+diff --git a/src/main/java/com/lycanitesmobs/client/renderer/util/VBOBatcher.java b/src/main/java/com/lycanitesmobs/client/renderer/util/VBOBatcher.java
+index c068b13..19777c2 100644
+--- a/src/main/java/com/lycanitesmobs/client/renderer/util/VBOBatcher.java
++++ b/src/main/java/com/lycanitesmobs/client/renderer/util/VBOBatcher.java
+@@ -41,6 +41,8 @@ public class VBOBatcher {
+         private final int vertexCount;
+         private final VertexFormat format;
+         private final Matrix4f modelMatrix;
++        private final Matrix4f viewMatrix;
++        private final Matrix4f projectionMatrix;
+         private final ResourceLocation texLocation;
+ 
+         public static int minimumBrightness = 0;
+@@ -75,6 +77,13 @@ public class VBOBatcher {
+             this.vertexCount = vertexCount;
+             this.format = format;
+             this.modelMatrix = new Matrix4f(matrix);
++            // Capture the camera/GUI transform at submission time. Deferred
++            // batches may flush in a later render stage (or, for HUD previews
++            // such as ToroHealth, after the GUI pose is gone), so reading
++            // RenderSystem's matrices at flush time can pair this model with
++            // an unrelated view/projection and draw it mirrored in the world.
++            this.viewMatrix = new Matrix4f(RenderSystem.getModelViewMatrix());
++            this.projectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
+             this.texLocation = texLocation;
+         }
+ 
+@@ -294,11 +303,12 @@ public class VBOBatcher {
+             if (tintAmt != null)
+                 tintAmt.set(tintAmount);
+ 
+-            // viewMat = RenderSystem.getModelViewMatrix() holds the camera/view matrix.
+-            // modelView = view * per-draw model. Reuse scratch to avoid allocation.
+-            var viewMat = RenderSystem.getModelViewMatrix();
+-            var modelView = MODELVIEW_SCRATCH.set(viewMat).mul(this.modelMatrix);
+-            var projection = RenderSystem.getProjectionMatrix();
++            // modelView = captured view * per-draw model. Reuse scratch to
++            // avoid allocation. The captured matrices are the ones that were
++            // active when this command was submitted, not whatever happens
++            // to be active when the batch finally flushes.
++            var modelView = MODELVIEW_SCRATCH.set(this.viewMatrix).mul(this.modelMatrix);
++            var projection = this.projectionMatrix;
+ 
+             // Creature parts use uniform scale + rotation only, so mat3(modelView) is
+             // orthonormal up to a scalar. normalize() in the vertex shader corrects the

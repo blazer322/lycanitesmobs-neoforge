@@ -308,9 +308,6 @@ public class CreatureRenderer<T extends BaseCreatureEntity> extends MobRenderer<
      */
     @Override
     protected float getBob(BaseCreatureEntity creatureEntity, float particalTicks) {
-        if (!Minecraft.getInstance().isPaused()) {
-            creatureEntity.advanceRenderTick(Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true));
-        }
-        return creatureEntity.getRenderTick();
+        return creatureEntity.tickCount + Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true);
     }
 }

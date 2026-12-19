@@ -96,6 +96,7 @@ public class VBOObjModel extends ObjModel {
             }
 
             int[] indices = objPart.mesh.indices;
+            if (indices == null || indices.length == 0) return;
             Vertex[] vertices = objPart.mesh.vertices;
             Vector3o[] normals = objPart.mesh.normals;
             float texOX = textureOffset.x * 0.01f;
@@ -132,7 +133,7 @@ public class VBOObjModel extends ObjModel {
             if (shader != null) {
                 var overlay = shader.getUniform("OverlayUv");
                 if (overlay != null) {
-                    overlay.set(0.0F, 10.0F - fade);
+                    try { overlay.set(0.0F, 10.0F - fade); } catch (NullPointerException ignored) {}
                 }
                 RenderSystem.setShaderColor(color.x(), color.y(), color.z(), color.w());
                 irisTempVbo.drawWithShader(IRIS_MV_SCRATCH, RenderSystem.getProjectionMatrix(), shader);
@@ -178,12 +179,22 @@ public class VBOObjModel extends ObjModel {
 
             if (renderType == CustomRenderStates.OBJ_CUTOUT) {
                 cmd.setAlphaCutoff(0.1F);
+            } else {
+                cmd.setAlphaCutoff(0.01F);
             }
 
             // Defer only cutout/opaque-ish creature draws. Translucent/additive/subtractive
             // layers rely on submission order for stable self-overlap, which mobs like
             // Nymph expose immediately through their paper-thin wing and hair planes.
-            boolean shouldDefer = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT;
+            // Never defer GUI/HUD previews (ToroHealth mini-model, JEI, inventory):
+            // deferred batches flush at the world AFTER_ENTITIES stage, which a
+            // HUD preview never reaches in the same pass, so the preview would
+            // be drawn late into the world. GUI rendering uses an orthographic
+            // projection (m33 == 1); world/shadow rendering is perspective
+            // (m33 == 0). Non-deferred draws flush in CreatureRenderer while
+            // the preview pose is still active.
+            boolean shouldDefer = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT
+                    && Math.abs(RenderSystem.getProjectionMatrix().m33()) < 0.5F;
 
             if (shouldDefer) {
                 VBOBatcher.getInstance().queueDeferred(renderType, cmd);
@@ -200,7 +211,8 @@ public class VBOObjModel extends ObjModel {
                     matrix4f,
                     tex
             );
-            boolean shouldDeferOutline = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT;
+            boolean shouldDeferOutline = deferFlush && renderType == CustomRenderStates.OBJ_CUTOUT
+                    && Math.abs(RenderSystem.getProjectionMatrix().m33()) < 0.5F;
             if (shouldDeferOutline) {
                 VBOBatcher.getInstance().queueDeferred(CustomRenderStates.OBJ_OUTLINE_RENDER_TYPE, outlineCmd);
             } else {

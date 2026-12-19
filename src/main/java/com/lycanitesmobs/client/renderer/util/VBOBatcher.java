@@ -41,6 +41,8 @@ public class VBOBatcher {
         private final int vertexCount;
         private final VertexFormat format;
         private final Matrix4f modelMatrix;
+        private final Matrix4f viewMatrix;
+        private final Matrix4f projectionMatrix;
         private final ResourceLocation texLocation;
 
         public static int minimumBrightness = 0;
@@ -75,6 +77,13 @@ public class VBOBatcher {
             this.vertexCount = vertexCount;
             this.format = format;
             this.modelMatrix = new Matrix4f(matrix);
+            // Capture the camera/GUI transform at submission time. Deferred
+            // batches may flush in a later render stage (or, for HUD previews
+            // such as ToroHealth, after the GUI pose is gone), so reading
+            // RenderSystem's matrices at flush time can pair this model with
+            // an unrelated view/projection and draw it mirrored in the world.
+            this.viewMatrix = new Matrix4f(RenderSystem.getModelViewMatrix());
+            this.projectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
             this.texLocation = texLocation;
         }
 
@@ -294,11 +303,12 @@ public class VBOBatcher {
             if (tintAmt != null)
                 tintAmt.set(tintAmount);
 
-            // viewMat = RenderSystem.getModelViewMatrix() holds the camera/view matrix.
-            // modelView = view * per-draw model. Reuse scratch to avoid allocation.
-            var viewMat = RenderSystem.getModelViewMatrix();
-            var modelView = MODELVIEW_SCRATCH.set(viewMat).mul(this.modelMatrix);
-            var projection = RenderSystem.getProjectionMatrix();
+            // modelView = captured view * per-draw model. Reuse scratch to
+            // avoid allocation. The captured matrices are the ones that were
+            // active when this command was submitted, not whatever happens
+            // to be active when the batch finally flushes.
+            var modelView = MODELVIEW_SCRATCH.set(this.viewMatrix).mul(this.modelMatrix);
+            var projection = this.projectionMatrix;
 
             // Creature parts use uniform scale + rotation only, so mat3(modelView) is
             // orthonormal up to a scalar. normalize() in the vertex shader corrects the
